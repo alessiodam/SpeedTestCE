@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CEDEV_URL: https://github.com/CE-Programming/toolchain/releases/download/v15.0/CEdev-Linux.tar.gz
+  CEDEV_SHA256: 85f4794a617b134249a9cba8a084414e86e16d2a68377b1d72ace30c636dbdf9
+  LWIP_URL: https://github.com/cagscalclabs/lwip-ce/releases/download/v3.2.3/lwip.zip
+  LWIP_SHA256: 60ed7b6afe42a27964c8aa83afee2b65cfa5eeafc3522a9cf6c9707fb7619d5f
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Install the CE toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o cedev.tar.gz "$CEDEV_URL"
+          echo "$CEDEV_SHA256  cedev.tar.gz" | sha256sum -c
+          tar xzf cedev.tar.gz
+          echo "$RUNNER_TEMP/CEdev/bin" >> "$GITHUB_PATH"
+      - name: Install lwIP-CE
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o lwip.zip "$LWIP_URL"
+          echo "$LWIP_SHA256  lwip.zip" | sha256sum -c
+          unzip -q lwip.zip
+          cp lwip/lwip.lib CEdev/lib/libload/
+          cp lwip/*.h CEdev/include/
+          cp -r lwip/lwip CEdev/include/
+      - run: make
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bin
+          path: bin/*.8x*
+          if-no-files-found: error

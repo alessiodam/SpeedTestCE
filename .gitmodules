@@ -1,0 +1,3 @@
+[submodule "vendor/ceui"]
+	path = vendor/ceui
+	url = https://github.com/alessiodam/CEUI

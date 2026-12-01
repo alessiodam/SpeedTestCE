@@ -1,0 +1,6 @@
+project = "speedtest"
+files   = ["bin/SPEEDTST.8xp"]
+main    = "SPEEDTST"
+
+[dependencies]
+lwip-ce = ">=3.2.3"
