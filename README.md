@@ -33,3 +33,18 @@ make
 ```
 
 The program ends up in `bin/SPEEDTST.8xp`.
+
+## Tests
+
+`tests/speedtest.test.lua` runs a full speed test in [CEbox](https://github.com/alessiodam/CEbox), once over the emulated USB Ethernet adapter and once over the emulated lwIP-CE Wi-Fi bridge. `tests/server.py` stands in for the internet: it answers DNS on port 53 with the CEbox host address, serves the server list on port 80 and runs a speed test server on port 8080, all on 127.0.0.1. The test sends DNS to it with the alias `10.0.2.3=127.0.0.1` and checks that the program ends with `Done.`, the local server and plausible ping, download and upload results.
+
+To run it, unzip `lwip.zip` from the lwIP-CE release and `clibs_separately_in_zip.zip` from the [CE libraries release](https://github.com/CE-Programming/libraries/releases), then:
+
+```sh
+make
+tests/stage.sh path/to/lwip path/to/clibs
+python3 tests/server.py &
+cebox test tests --rom path/to/rom.rom --timeout 600
+```
+
+The server needs ports 53 and 80, so run it as root, after `sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53`, or inside `unshare -rn` together with `cebox` after `ip link set lo up`. CI runs both devices on every push and pull request, and a release is only published when they pass.

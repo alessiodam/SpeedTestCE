@@ -1,0 +1,113 @@
+name: ci
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CEDEV_URL: https://github.com/CE-Programming/toolchain/releases/download/v15.0/CEdev-Linux.tar.gz
+  CEDEV_SHA256: 85f4794a617b134249a9cba8a084414e86e16d2a68377b1d72ace30c636dbdf9
+  LWIP_URL: https://github.com/cagscalclabs/lwip-ce/releases/download/v3.3.0/lwip.zip
+  LWIP_SHA256: 5b51dc00854f3b8209da36e290c166162dfdd389442b7d4a3e755656f878f2cc
+  CLIBS_URL: https://github.com/CE-Programming/libraries/releases/download/v15.0/clibs_separately_in_zip.zip
+  CLIBS_SHA256: 19a371f19274421ac576a890b424350c5d82065f030992705cd196784cb8fdfa
+  CEBOX_VERSION: v0.3.0
+  CE_ROM_URL: https://portfolio-s3.alessiodam.dev/ti84pce/ce.rom.gpg
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - name: Install the CE toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o cedev.tar.gz "$CEDEV_URL"
+          echo "$CEDEV_SHA256  cedev.tar.gz" | sha256sum -c
+          tar xzf cedev.tar.gz
+          echo "$RUNNER_TEMP/CEdev/bin" >> "$GITHUB_PATH"
+      - name: Install lwIP-CE
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o lwip.zip "$LWIP_URL"
+          echo "$LWIP_SHA256  lwip.zip" | sha256sum -c
+          unzip -q lwip.zip
+          cp lwip/lwip.lib CEdev/lib/libload/
+          cp lwip/*.h CEdev/include/
+          cp -r lwip/lwip CEdev/include/
+      - run: make
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bin
+          path: |
+            bin/*.8x*
+            bin/*.map
+          if-no-files-found: error
+
+  cebox:
+    name: CEbox (${{ matrix.device }})
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [ethernet, wifi]
+    steps:
+      - name: Check for ROM secrets
+        id: rom
+        env:
+          CE_ROM_KEY: ${{ secrets.CE_ROM_KEY }}
+        run: |
+          if [ -n "$CE_ROM_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error title=CEbox tests cannot run::Set the CE_ROM_KEY secret, a release needs the CEbox tests."
+            exit 1
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=CEbox tests skipped::Set the CE_ROM_KEY secret to run the CEbox tests."
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.rom.outputs.available == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.rom.outputs.available == 'true'
+        with:
+          name: bin
+          path: bin
+      - name: Fetch lwIP-CE and the CE libraries
+        if: steps.rom.outputs.available == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL -o lwip.zip "$LWIP_URL"
+          curl -fsSL -o clibs.zip "$CLIBS_URL"
+          echo "$LWIP_SHA256  lwip.zip" | sha256sum -c
+          echo "$CLIBS_SHA256  clibs.zip" | sha256sum -c
+          unzip -q lwip.zip
+          unzip -q clibs.zip
+          "$GITHUB_WORKSPACE/tests/stage.sh" lwip clibs
+      - name: Let the test server use ports 53 and 80
+        if: steps.rom.outputs.available == 'true'
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53
+      - name: Run the speed test on CEbox
+        if: steps.rom.outputs.available == 'true'
+        uses: alessiodam/CEbox-action@5c5b073d9b984a6300609c9e9b3c77fcc0a49c36962f0385d9b39ccc543f3145 # main
+        with:
+          version: ${{ env.CEBOX_VERSION }}
+          rom-url: ${{ env.CE_ROM_URL }}
+          rom-passphrase: ${{ secrets.CE_ROM_KEY }}
+          paths: tests
+          filter: ${{ matrix.device }}
+          timeout: 600
+          service: python3 -I tests/server.py
+          wait-for: 127.0.0.1:80, 127.0.0.1:8080
+          artifact-name: cebox-results-${{ matrix.device }}
